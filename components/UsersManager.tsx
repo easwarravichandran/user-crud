@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { reloadTo } from "@/lib/navigation";
 
 type User = {
   id: number;
@@ -21,7 +21,6 @@ export default function UsersManager({
   currentUser: User;
   initialUsers: User[];
 }) {
-  const router = useRouter();
   const [users, setUsers] = useState<User[]>(initialUsers);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -35,7 +34,7 @@ export default function UsersManager({
 
     // Session expired? Back to the login page
     if (res.status === 401) {
-      router.push("/login");
+      reloadTo("/login");
       return;
     }
 
@@ -97,8 +96,7 @@ export default function UsersManager({
 
     // You deleted yourself: go to the login page
     if (data.selfDeleted) {
-      router.push("/login");
-      router.refresh();
+      reloadTo("/login");
       return;
     }
 
@@ -106,11 +104,11 @@ export default function UsersManager({
     loadUsers();
   }
 
-  // Log out and go to the login page
+  // Log out, then load the login page from scratch so nothing from the
+  // old session (form values, user list) is left in the browser
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
+    reloadTo("/login");
   }
 
   return (

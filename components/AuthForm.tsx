@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { reloadTo } from "@/lib/navigation";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
@@ -10,7 +10,6 @@ const inputClass =
 const labelClass = "mb-1.5 block text-xs font-medium text-slate-700";
 
 export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
-  const router = useRouter();
   const isSignup = mode === "signup";
 
   const [name, setName] = useState("");
@@ -37,9 +36,13 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
       return;
     }
 
-    // Success: go to the users page
-    router.push("/");
-    router.refresh();
+    // Success: clear the form, then load the users page from scratch.
+    // A full page load makes sure no old form values or user data stay behind.
+    setName("");
+    setEmail("");
+    setPassword("");
+    setSubmitting(false);
+    reloadTo("/");
   }
 
   return (
