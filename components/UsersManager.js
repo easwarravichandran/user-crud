@@ -3,29 +3,17 @@
 import { useState } from "react";
 import { reloadTo } from "@/lib/navigation";
 
-type User = {
-  id: number;
-  name: string;
-  email: string;
-};
-
 const inputClass =
   "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
 
 const labelClass = "mb-1.5 block text-xs font-medium text-slate-700";
 
-export default function UsersManager({
-  currentUser,
-  initialUsers,
-}: {
-  currentUser: User;
-  initialUsers: User[];
-}) {
-  const [users, setUsers] = useState<User[]>(initialUsers);
+export default function UsersManager({ currentUser, initialUsers }) {
+  const [users, setUsers] = useState(initialUsers);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [editId, setEditId] = useState<number | null>(null);
+  const [editId, setEditId] = useState(null);
   const [error, setError] = useState("");
 
   // READ: get the latest list of users from the API
@@ -43,7 +31,7 @@ export default function UsersManager({
   }
 
   // CREATE or UPDATE, depending on whether we are editing
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e) {
     e.preventDefault();
     setError("");
 
@@ -76,7 +64,7 @@ export default function UsersManager({
   }
 
   // Fill the form with the user's data so it can be edited
-  function startEdit(user: User) {
+  function startEdit(user) {
     setEditId(user.id);
     setName(user.name);
     setEmail(user.email);
@@ -85,7 +73,7 @@ export default function UsersManager({
   }
 
   // DELETE a user
-  async function handleDelete(id: number) {
+  async function handleDelete(id) {
     if (id === currentUser.id) {
       const ok = window.confirm("Delete your own account? You will be logged out.");
       if (!ok) return;

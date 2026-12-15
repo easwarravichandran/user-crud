@@ -11,15 +11,13 @@ import {
 } from "@/lib/auth";
 import { destroySession, getCurrentUser } from "@/lib/session";
 
-type Context = { params: Promise<{ id: string }> };
-
-async function getId(context: Context) {
+async function getId(context) {
   const id = Number((await context.params).id);
   return Number.isInteger(id) ? id : null;
 }
 
 // READ one user
-export async function GET(_req: Request, context: Context) {
+export async function GET(_req, context) {
   if (!(await getCurrentUser())) return unauthorized();
 
   const id = await getId(context);
@@ -32,14 +30,14 @@ export async function GET(_req: Request, context: Context) {
 }
 
 // UPDATE a user (only the fields that are sent are changed)
-export async function PUT(req: Request, context: Context) {
+export async function PUT(req, context) {
   if (!(await getCurrentUser())) return unauthorized();
 
   const id = await getId(context);
   if (id === null) return NextResponse.json({ error: "Invalid user id" }, { status: 400 });
 
   const body = await req.json().catch(() => ({}));
-  const data: { name?: string; email?: string; password?: string } = {};
+  const data = {};
 
   if (typeof body.name === "string" && body.name.trim()) {
     data.name = body.name.trim();
@@ -72,7 +70,7 @@ export async function PUT(req: Request, context: Context) {
 }
 
 // DELETE a user
-export async function DELETE(_req: Request, context: Context) {
+export async function DELETE(_req, context) {
   const currentUser = await getCurrentUser();
   if (!currentUser) return unauthorized();
 

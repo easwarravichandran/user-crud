@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { normalizeEmail, verifyPassword } from "@/lib/auth";
 import { createSession } from "@/lib/session";
 
-export async function POST(req: Request) {
+export async function POST(req) {
   const body = await req.json().catch(() => ({}));
   const email = normalizeEmail(body.email);
   const password = typeof body.password === "string" ? body.password : "";

@@ -9,7 +9,7 @@ const inputClass =
 
 const labelClass = "mb-1.5 block text-xs font-medium text-slate-700";
 
-export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
+export default function AuthForm({ mode }) {
   const isSignup = mode === "signup";
 
   const [name, setName] = useState("");
@@ -18,7 +18,7 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e) {
     e.preventDefault();
     setError("");
     setSubmitting(true);
