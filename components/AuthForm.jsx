@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { reloadTo } from "@/lib/navigation";
 import Link from "next/link";
+import { firstError, loginSchema, PASSWORD_HINT, signupSchema } from "@/lib/validation";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
@@ -21,12 +22,21 @@ export default function AuthForm({ mode }) {
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
+
+    // Check the form with zod first, so mistakes show up instantly
+    const schema = isSignup ? signupSchema : loginSchema;
+    const result = schema.safeParse(isSignup ? { name, email, password } : { email, password });
+    if (!result.success) {
+      setError(firstError(result.error));
+      return;
+    }
+
     setSubmitting(true);
 
     const res = await fetch(`/api/auth/${mode}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, email, password }),
+      body: JSON.stringify(result.data),
     });
 
     if (!res.ok) {
@@ -59,7 +69,7 @@ export default function AuthForm({ mode }) {
       </header>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
           {isSignup && (
             <div>
               <label htmlFor="name" className={labelClass}>
@@ -70,7 +80,6 @@ export default function AuthForm({ mode }) {
                 type="text"
                 autoComplete="name"
                 placeholder="Enter name"
-                required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className={inputClass}
@@ -87,7 +96,6 @@ export default function AuthForm({ mode }) {
               type="email"
               autoComplete="email"
               placeholder="name@example.com"
-              required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className={inputClass}
@@ -102,12 +110,14 @@ export default function AuthForm({ mode }) {
               id="password"
               type="password"
               autoComplete={isSignup ? "new-password" : "current-password"}
-              placeholder={isSignup ? "At least 8 characters" : "Enter password"}
-              required
+              placeholder={isSignup ? "Create a password" : "Enter password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className={inputClass}
             />
+            {isSignup && (
+              <p className="mt-1.5 text-xs text-slate-500">{PASSWORD_HINT}</p>
+            )}
           </div>
 
           {error && (

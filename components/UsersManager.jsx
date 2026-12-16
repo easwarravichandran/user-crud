@@ -1,20 +1,62 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { reloadTo } from "@/lib/navigation";
+import { can, ROLE_LABELS, ROLES } from "@/lib/permissions";
+import {
+  createUserSchema,
+  firstError,
+  PASSWORD_HINT,
+  updateUserSchema,
+} from "@/lib/validation";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
 
 const labelClass = "mb-1.5 block text-xs font-medium text-slate-700";
 
+// Small coloured label for each role
+const ROLE_BADGE = {
+  ADMIN: "border-blue-100 bg-blue-50 text-blue-700",
+  EDITOR: "border-amber-100 bg-amber-50 text-amber-700",
+  VIEWER: "border-slate-200 bg-slate-50 text-slate-600",
+};
+
+// The line under the page title changes with the role
+const SUBTITLE = {
+  ADMIN: "Create, edit and delete users.",
+  EDITOR: "View and edit users.",
+  VIEWER: "View users.",
+};
+
 export default function UsersManager({ currentUser, initialUsers }) {
   const [users, setUsers] = useState(initialUsers);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [role, setRole] = useState("VIEWER");
   const [editId, setEditId] = useState(null);
   const [error, setError] = useState("");
+
+  // For the "are you sure?" pop-up
+  const dialogRef = useRef(null);
+  const [userToDelete, setUserToDelete] = useState(null);
+  const [deleteError, setDeleteError] = useState("");
+  const [deleting, setDeleting] = useState(false);
+
+  // What is the logged-in person allowed to do?
+  const canCreate = can(currentUser.role, "create");
+  const canEdit = can(currentUser.role, "edit");
+  const canDelete = can(currentUser.role, "delete");
+  const canChangeRole = can(currentUser.role, "changeRole");
+
+  // Editors can edit users, but not admin accounts (only admins can)
+  function canEditUser(user) {
+    return canEdit && (currentUser.role === "ADMIN" || user.role !== "ADMIN");
+  }
+
+  // The form is for adding (admins) and for editing (admins and editors)
+  const showForm = canCreate || editId !== null;
 
   // READ: get the latest list of users from the API
   async function loadUsers() {
@@ -35,13 +77,25 @@ export default function UsersManager({ currentUser, initialUsers }) {
     e.preventDefault();
     setError("");
 
+    // Check the form with zod first, so mistakes show up instantly.
+    // (The server checks again, because that is the real protection.)
+    const input = { name, email, password };
+    if (canChangeRole) input.role = role;
+
+    const schema = editId ? updateUserSchema : createUserSchema;
+    const result = schema.safeParse(input);
+    if (!result.success) {
+      setError(firstError(result.error));
+      return;
+    }
+
     const url = editId ? `/api/users/${editId}` : "/api/users";
     const method = editId ? "PUT" : "POST";
 
     const res = await fetch(url, {
       method: method,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, email, password }),
+      body: JSON.stringify(result.data),
     });
 
     if (!res.ok) {
@@ -50,8 +104,14 @@ export default function UsersManager({ currentUser, initialUsers }) {
       return;
     }
 
-    // Clear the form and refresh the list
+    // If you edited your own account, reload so your name and role are fresh
+    const editedSelf = editId === currentUser.id;
+
     clearForm();
+    if (editedSelf) {
+      reloadTo("/");
+      return;
+    }
     loadUsers();
   }
 
@@ -60,6 +120,7 @@ export default function UsersManager({ currentUser, initialUsers }) {
     setName("");
     setEmail("");
     setPassword("");
+    setRole("VIEWER");
     setError("");
   }
 
@@ -69,18 +130,36 @@ export default function UsersManager({ currentUser, initialUsers }) {
     setName(user.name);
     setEmail(user.email);
     setPassword("");
+    setRole(user.role);
     setError("");
   }
 
-  // DELETE a user
-  async function handleDelete(id) {
-    if (id === currentUser.id) {
-      const ok = window.confirm("Delete your own account? You will be logged out.");
-      if (!ok) return;
-    }
+  // DELETE step 1: open the "are you sure?" pop-up
+  function askDelete(user) {
+    setDeleteError("");
+    setUserToDelete(user);
+    dialogRef.current.showModal();
+  }
 
-    const res = await fetch(`/api/users/${id}`, { method: "DELETE" });
+  function closeDialog() {
+    dialogRef.current?.close();
+  }
+
+  // DELETE step 2: the user clicked "Delete" in the pop-up
+  async function confirmDelete() {
+    if (!userToDelete) return;
+
+    setDeleting(true);
+    setDeleteError("");
+
+    const res = await fetch(`/api/users/${userToDelete.id}`, { method: "DELETE" });
     const data = await res.json().catch(() => ({}));
+    setDeleting(false);
+
+    if (!res.ok) {
+      setDeleteError(data.error || "Could not delete the user.");
+      return;
+    }
 
     // You deleted yourself: go to the login page
     if (data.selfDeleted) {
@@ -88,7 +167,8 @@ export default function UsersManager({ currentUser, initialUsers }) {
       return;
     }
 
-    if (editId === id) clearForm();
+    if (editId === userToDelete.id) clearForm();
+    closeDialog();
     loadUsers();
   }
 
@@ -107,17 +187,20 @@ export default function UsersManager({ currentUser, initialUsers }) {
             Users
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Create, edit and delete users.
+            {SUBTITLE[currentUser.role]}
           </p>
         </div>
 
         <div className="flex items-center gap-3">
-          <p className="hidden text-right text-xs text-slate-500 sm:block">
-            Signed in as
-            <span className="block font-medium text-slate-900">
-              {currentUser.email}
-            </span>
-          </p>
+          <div className="hidden text-right text-xs text-slate-500 sm:block">
+            <p>Signed in as</p>
+            <p className="font-medium text-slate-900">{currentUser.email}</p>
+          </div>
+          <span
+            className={`hidden rounded-full border px-2 py-0.5 text-xs font-medium sm:inline ${ROLE_BADGE[currentUser.role]}`}
+          >
+            {ROLE_LABELS[currentUser.role]}
+          </span>
           <button
             onClick={handleLogout}
             className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50"
@@ -127,87 +210,112 @@ export default function UsersManager({ currentUser, initialUsers }) {
         </div>
       </header>
 
-      {/* Add / Edit form */}
-      <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="mb-4 text-sm font-semibold text-slate-900">
-          {editId ? "Edit user" : "Add user"}
-        </h2>
+      {/* Add / Edit form (viewers never see it) */}
+      {showForm && (
+        <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="mb-4 text-sm font-semibold text-slate-900">
+            {editId ? "Edit user" : "Add user"}
+          </h2>
 
-        <form
-          onSubmit={handleSubmit}
-          className="flex flex-col gap-3 sm:flex-row sm:items-end"
-        >
-          <div className="flex-1">
-            <label htmlFor="name" className={labelClass}>
-              Name
-            </label>
-            <input
-              id="name"
-              type="text"
-              placeholder="Enter name"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className={inputClass}
-            />
-          </div>
+          <form
+            onSubmit={handleSubmit}
+            noValidate
+            className="grid gap-3 sm:grid-cols-2"
+          >
+            <div>
+              <label htmlFor="name" className={labelClass}>
+                Name
+              </label>
+              <input
+                id="name"
+                type="text"
+                placeholder="Enter name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className={inputClass}
+              />
+            </div>
 
-          <div className="flex-1">
-            <label htmlFor="email" className={labelClass}>
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              placeholder="name@example.com"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className={inputClass}
-            />
-          </div>
+            <div>
+              <label htmlFor="email" className={labelClass}>
+                Email
+              </label>
+              <input
+                id="email"
+                type="email"
+                placeholder="name@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className={inputClass}
+              />
+            </div>
 
-          <div className="flex-1">
-            <label htmlFor="password" className={labelClass}>
-              Password
-            </label>
-            <input
-              id="password"
-              type="password"
-              autoComplete="new-password"
-              placeholder={editId ? "Leave blank to keep" : "At least 8 characters"}
-              required={!editId}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className={inputClass}
-            />
-          </div>
+            <div>
+              <label htmlFor="password" className={labelClass}>
+                Password
+              </label>
+              <input
+                id="password"
+                type="password"
+                autoComplete="new-password"
+                placeholder={editId ? "Leave blank to keep" : "Create a password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className={inputClass}
+              />
+              <p className="mt-1.5 text-xs text-slate-500">
+                {editId ? "Leave blank to keep the current password. " : ""}
+                {PASSWORD_HINT}
+              </p>
+            </div>
 
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              className="h-10 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-            >
-              {editId ? "Update" : "Create"}
-            </button>
-            {editId && (
-              <button
-                type="button"
-                onClick={clearForm}
-                className="h-10 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
+            {/* Only admins can choose a role */}
+            {canChangeRole && (
+              <div>
+                <label htmlFor="role" className={labelClass}>
+                  Role
+                </label>
+                <select
+                  id="role"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                  className={inputClass}
+                >
+                  {ROLES.map((r) => (
+                    <option key={r} value={r}>
+                      {ROLE_LABELS[r]}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
-          </div>
-        </form>
 
-        {error && (
-          <p role="alert" className="mt-3 text-sm text-red-600">
-            {error}
-          </p>
-        )}
-      </section>
+            <div className="flex gap-2 sm:col-span-2">
+              <button
+                type="submit"
+                className="h-10 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+              >
+                {editId ? "Update" : "Create"}
+              </button>
+              {editId && (
+                <button
+                  type="button"
+                  onClick={clearForm}
+                  className="h-10 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+
+          {error && (
+            <p role="alert" className="mt-3 text-sm text-red-600">
+              {error}
+            </p>
+          )}
+        </section>
+      )}
 
       {/* User list */}
       <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -220,7 +328,7 @@ export default function UsersManager({ currentUser, initialUsers }) {
 
         {users.length === 0 ? (
           <p className="px-5 py-8 text-center text-sm text-slate-500">
-            No users yet. Add one above.
+            {canCreate ? "No users yet. Add one above." : "No users yet."}
           </p>
         ) : (
           <ul className="divide-y divide-slate-100">
@@ -239,13 +347,18 @@ export default function UsersManager({ currentUser, initialUsers }) {
                     {user.name.charAt(0).toUpperCase()}
                   </div>
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-slate-900">
-                      {user.name}
+                    <p className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                      <span className="truncate">{user.name}</span>
                       {user.id === currentUser.id && (
-                        <span className="ml-2 text-xs font-normal text-slate-400">
+                        <span className="text-xs font-normal text-slate-400">
                           (you)
                         </span>
                       )}
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${ROLE_BADGE[user.role]}`}
+                      >
+                        {ROLE_LABELS[user.role]}
+                      </span>
                     </p>
                     <p className="truncate text-xs text-slate-500">
                       {user.email}
@@ -254,24 +367,83 @@ export default function UsersManager({ currentUser, initialUsers }) {
                 </div>
 
                 <div className="flex shrink-0 gap-2">
-                  <button
-                    onClick={() => startEdit(user)}
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    onClick={() => handleDelete(user.id)}
-                    className="h-8 rounded-lg bg-red-50 px-3 text-sm font-medium text-red-600 hover:bg-red-100"
-                  >
-                    Delete
-                  </button>
+                  {canEditUser(user) && (
+                    <button
+                      onClick={() => startEdit(user)}
+                      className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                    >
+                      Edit
+                    </button>
+                  )}
+                  {canDelete && (
+                    <button
+                      onClick={() => askDelete(user)}
+                      className="h-8 rounded-lg bg-red-50 px-3 text-sm font-medium text-red-600 hover:bg-red-100"
+                    >
+                      Delete
+                    </button>
+                  )}
                 </div>
               </li>
             ))}
           </ul>
         )}
       </section>
+
+      {/* "Are you sure?" pop-up for deleting. Esc or a click outside closes it. */}
+      <dialog
+        ref={dialogRef}
+        aria-labelledby="delete-title"
+        onClose={() => {
+          setUserToDelete(null);
+          setDeleteError("");
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) closeDialog();
+        }}
+        className="m-auto w-full max-w-sm rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-lg backdrop:bg-slate-900/40"
+      >
+        <div className="p-5">
+          <h2 id="delete-title" className="text-base font-semibold text-slate-900">
+            Delete user?
+          </h2>
+          <p className="mt-2 text-sm text-slate-600">
+            You are about to delete{" "}
+            <span className="font-medium text-slate-900">{userToDelete?.name}</span>{" "}
+            ({userToDelete?.email}). This can&apos;t be undone.
+          </p>
+
+          {userToDelete?.id === currentUser.id && (
+            <p className="mt-2 text-sm text-red-600">
+              This is your own account. You will be logged out.
+            </p>
+          )}
+
+          {deleteError && (
+            <p role="alert" className="mt-2 text-sm text-red-600">
+              {deleteError}
+            </p>
+          )}
+
+          <div className="mt-5 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={closeDialog}
+              className="h-9 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={confirmDelete}
+              disabled={deleting}
+              className="h-9 rounded-lg bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60"
+            >
+              {deleting ? "Deleting…" : "Delete"}
+            </button>
+          </div>
+        </div>
+      </dialog>
     </main>
   );
 }

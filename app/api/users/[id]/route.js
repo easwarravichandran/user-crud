@@ -1,27 +1,34 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import {
+  badRequest,
+  forbidden,
   hashPassword,
-  isValidEmail,
-  normalizeEmail,
-  passwordError,
   prismaErrorCode,
   publicUserFields,
   unauthorized,
 } from "@/lib/auth";
+import { can } from "@/lib/permissions";
 import { destroySession, getCurrentUser } from "@/lib/session";
+import { firstError, updateUserSchema } from "@/lib/validation";
 
 async function getId(context) {
   const id = Number((await context.params).id);
   return Number.isInteger(id) ? id : null;
 }
 
-// READ one user
+function countAdmins() {
+  return prisma.user.count({ where: { role: "ADMIN" } });
+}
+
+// READ one user (every role can view)
 export async function GET(_req, context) {
-  if (!(await getCurrentUser())) return unauthorized();
+  const currentUser = await getCurrentUser();
+  if (!currentUser) return unauthorized();
+  if (!can(currentUser.role, "view")) return forbidden();
 
   const id = await getId(context);
-  if (id === null) return NextResponse.json({ error: "Invalid user id" }, { status: 400 });
+  if (id === null) return badRequest("Invalid user id");
 
   const user = await prisma.user.findUnique({ where: { id }, select: publicUserFields });
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
@@ -29,33 +36,43 @@ export async function GET(_req, context) {
   return NextResponse.json(user);
 }
 
-// UPDATE a user (only the fields that are sent are changed)
+// UPDATE a user (admin and editor). Only the fields that are sent are changed.
 export async function PUT(req, context) {
-  if (!(await getCurrentUser())) return unauthorized();
+  const currentUser = await getCurrentUser();
+  if (!currentUser) return unauthorized();
+  if (!can(currentUser.role, "edit")) return forbidden("You don't have permission to edit users");
 
   const id = await getId(context);
-  if (id === null) return NextResponse.json({ error: "Invalid user id" }, { status: 400 });
+  if (id === null) return badRequest("Invalid user id");
+
+  const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
+  if (!target) return NextResponse.json({ error: "User not found" }, { status: 404 });
+
+  // An editor must not be able to take over an admin account (for example by
+  // changing the admin's password), so admin accounts are off limits to editors
+  if (target.role === "ADMIN" && currentUser.role !== "ADMIN") {
+    return forbidden("Only admins can edit an admin account");
+  }
 
   const body = await req.json().catch(() => ({}));
+  const parsed = updateUserSchema.safeParse(body);
+  if (!parsed.success) return badRequest(firstError(parsed.error));
+  const { name, email, password, role } = parsed.data;
+
   const data = {};
+  if (name !== undefined) data.name = name;
+  if (email !== undefined) data.email = email;
+  if (password) data.password = await hashPassword(password); // empty = keep the current one
 
-  if (typeof body.name === "string" && body.name.trim()) {
-    data.name = body.name.trim();
-  }
+  // Changing a role is for admins only
+  if (role !== undefined && role !== target.role) {
+    if (!can(currentUser.role, "changeRole")) return forbidden("Only admins can change roles");
 
-  if (body.email !== undefined) {
-    const email = normalizeEmail(body.email);
-    if (!isValidEmail(email)) {
-      return NextResponse.json({ error: "Enter a valid email" }, { status: 400 });
+    // Never leave the app without an admin
+    if (target.role === "ADMIN" && (await countAdmins()) <= 1) {
+      return badRequest("There must be at least one admin");
     }
-    data.email = email;
-  }
-
-  // An empty password means "keep the current one"
-  if (body.password) {
-    const problem = passwordError(body.password);
-    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
-    data.password = await hashPassword(body.password);
+    data.role = role;
   }
 
   try {
@@ -69,13 +86,22 @@ export async function PUT(req, context) {
   }
 }
 
-// DELETE a user
+// DELETE a user (admin only)
 export async function DELETE(_req, context) {
   const currentUser = await getCurrentUser();
   if (!currentUser) return unauthorized();
+  if (!can(currentUser.role, "delete")) return forbidden("Only admins can delete users");
 
   const id = await getId(context);
-  if (id === null) return NextResponse.json({ error: "Invalid user id" }, { status: 400 });
+  if (id === null) return badRequest("Invalid user id");
+
+  const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
+  if (!target) return NextResponse.json({ error: "User not found" }, { status: 404 });
+
+  // Never leave the app without an admin
+  if (target.role === "ADMIN" && (await countAdmins()) <= 1) {
+    return badRequest("You can't delete the last admin");
+  }
 
   try {
     await prisma.user.delete({ where: { id } });

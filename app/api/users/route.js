@@ -1,19 +1,22 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import {
+  badRequest,
+  forbidden,
   hashPassword,
-  isValidEmail,
-  normalizeEmail,
-  passwordError,
   prismaErrorCode,
   publicUserFields,
   unauthorized,
 } from "@/lib/auth";
+import { can } from "@/lib/permissions";
 import { getCurrentUser } from "@/lib/session";
+import { createUserSchema, firstError } from "@/lib/validation";
 
-// READ all users
+// READ all users (every role can view)
 export async function GET() {
-  if (!(await getCurrentUser())) return unauthorized();
+  const currentUser = await getCurrentUser();
+  if (!currentUser) return unauthorized();
+  if (!can(currentUser.role, "view")) return forbidden();
 
   const users = await prisma.user.findMany({
     select: publicUserFields,
@@ -22,26 +25,20 @@ export async function GET() {
   return NextResponse.json(users);
 }
 
-// CREATE a user
+// CREATE a user (admin only)
 export async function POST(req) {
-  if (!(await getCurrentUser())) return unauthorized();
+  const currentUser = await getCurrentUser();
+  if (!currentUser) return unauthorized();
+  if (!can(currentUser.role, "create")) return forbidden("Only admins can add users");
 
   const body = await req.json().catch(() => ({}));
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  const email = normalizeEmail(body.email);
-
-  if (!name || !isValidEmail(email)) {
-    return NextResponse.json({ error: "Enter a name and a valid email" }, { status: 400 });
-  }
-
-  const problem = passwordError(body.password);
-  if (problem) {
-    return NextResponse.json({ error: problem }, { status: 400 });
-  }
+  const parsed = createUserSchema.safeParse(body);
+  if (!parsed.success) return badRequest(firstError(parsed.error));
+  const { name, email, password, role } = parsed.data;
 
   try {
     const user = await prisma.user.create({
-      data: { name, email, password: await hashPassword(body.password) },
+      data: { name, email, password: await hashPassword(password), role },
       select: publicUserFields,
     });
     return NextResponse.json(user, { status: 201 });

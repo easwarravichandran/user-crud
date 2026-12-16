@@ -1,32 +1,30 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import {
-  hashPassword,
-  isValidEmail,
-  normalizeEmail,
-  passwordError,
-  prismaErrorCode,
-  publicUserFields,
-} from "@/lib/auth";
+import { badRequest, hashPassword, prismaErrorCode, publicUserFields } from "@/lib/auth";
 import { createSession } from "@/lib/session";
+import { firstError, signupSchema } from "@/lib/validation";
 
 export async function POST(req) {
   const body = await req.json().catch(() => ({}));
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  const email = normalizeEmail(body.email);
 
-  if (!name || !isValidEmail(email)) {
-    return NextResponse.json({ error: "Enter your name and a valid email" }, { status: 400 });
-  }
+  // Zod checks name, email and password (strong password rules included)
+  const parsed = signupSchema.safeParse(body);
+  if (!parsed.success) return badRequest(firstError(parsed.error));
+  const { name, email, password } = parsed.data;
 
-  const problem = passwordError(body.password);
-  if (problem) {
-    return NextResponse.json({ error: problem }, { status: 400 });
-  }
+  // The very first person to sign up becomes the admin. Everyone after that
+  // starts as a viewer, and an admin can change their role later.
+  // (A role sent by the browser is ignored on purpose.)
+  const isFirstUser = (await prisma.user.count()) === 0;
 
   try {
     const user = await prisma.user.create({
-      data: { name, email, password: await hashPassword(body.password) },
+      data: {
+        name,
+        email,
+        password: await hashPassword(password),
+        role: isFirstUser ? "ADMIN" : "VIEWER",
+      },
       select: publicUserFields,
     });
 

@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { normalizeEmail, verifyPassword } from "@/lib/auth";
+import { badRequest, verifyPassword } from "@/lib/auth";
 import { createSession } from "@/lib/session";
+import { firstError, loginSchema } from "@/lib/validation";
 
 export async function POST(req) {
   const body = await req.json().catch(() => ({}));
-  const email = normalizeEmail(body.email);
-  const password = typeof body.password === "string" ? body.password : "";
 
-  const user = email ? await prisma.user.findUnique({ where: { email } }) : null;
+  const parsed = loginSchema.safeParse(body);
+  if (!parsed.success) return badRequest(firstError(parsed.error));
+  const { email, password } = parsed.data;
+
+  const user = await prisma.user.findUnique({ where: { email } });
   const passwordMatches = user ? await verifyPassword(password, user.password) : false;
 
   // Same message for "no such email" and "wrong password" on purpose
@@ -18,5 +21,5 @@ export async function POST(req) {
 
   await createSession(user.id);
 
-  return NextResponse.json({ id: user.id, name: user.name, email: user.email });
+  return NextResponse.json({ id: user.id, name: user.name, email: user.email, role: user.role });
 }
